@@ -160,14 +160,25 @@ async function getPool() {
   return pool;
 }
 
-async function runSql(sql) {
+// callTimeout is a connection property, not an execute() option (it would be
+// silently ignored there). Thick mode needs Oracle Client 18+ for it.
+async function getConnection() {
   const p = await getPool();
   const conn = await p.getConnection();
+  try {
+    conn.callTimeout = QUERY_TIMEOUT_MS;
+  } catch (e) {
+    logErr("callTimeout not applied:", e.message);
+  }
+  return conn;
+}
+
+async function runSql(sql) {
+  const conn = await getConnection();
   try {
     const result = await conn.execute(sql, [], {
       outFormat: oracledb.OUT_FORMAT_OBJECT,
       maxRows: MAX_ROWS + 1, // fetch one extra to detect truncation
-      callTimeout: QUERY_TIMEOUT_MS,
     });
     return result;
   } finally {
@@ -212,8 +223,7 @@ async function toolListTables(owner) {
     ? `SELECT owner, table_name FROM all_tables WHERE owner = UPPER(:o)
        ORDER BY table_name`
     : `SELECT table_name FROM user_tables ORDER BY table_name`;
-  const p = await getPool();
-  const conn = await p.getConnection();
+  const conn = await getConnection();
   try {
     const r = await conn.execute(sql, owner ? { o: owner } : [], {
       outFormat: oracledb.OUT_FORMAT_OBJECT, maxRows: MAX_ROWS + 1,
@@ -237,8 +247,7 @@ async function toolDescribeTable(tableName, owner) {
        FROM user_tab_columns WHERE table_name = UPPER(:t)
        ORDER BY column_id`;
   const binds = owner ? { t: tableName, o: owner } : { t: tableName };
-  const p = await getPool();
-  const conn = await p.getConnection();
+  const conn = await getConnection();
   try {
     const r = await conn.execute(sql, binds, {
       outFormat: oracledb.OUT_FORMAT_OBJECT, maxRows: 1000,
@@ -317,8 +326,7 @@ function buildServer() {
 // --- entrypoints -------------------------------------------------------------
 async function testConnection() {
   initThickModeIfConfigured();
-  const p = await getPool();
-  const conn = await p.getConnection();
+  const conn = await getConnection();
   try {
     const r = await conn.execute(
       `SELECT sys_context('USERENV','DB_NAME') AS db_name,
